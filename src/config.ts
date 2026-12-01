@@ -1,4 +1,21 @@
+import path from 'node:path';
+import fs from 'node:fs';
 import { z } from 'zod';
+
+function loadEnvFileIfExists(filename = '.env'): void {
+    const envPath = path.resolve(process.cwd(), filename);
+    if (!fs.existsSync(envPath)) {
+        return;
+    }
+
+    // Node.js 20.12+ / 22+ 原生支持 process.loadEnvFile，默认不会覆盖已有环境变量
+    if (typeof process.loadEnvFile === 'function') {
+        process.loadEnvFile(envPath);
+    }
+}
+
+loadEnvFileIfExists();
+
 
 const envSchema = z.object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
