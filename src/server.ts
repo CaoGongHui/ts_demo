@@ -1,13 +1,23 @@
 import http from 'node:http';
-import { HttpError } from './errors.js';
+import { ZodError } from 'zod';
 import { config } from './config.js';
+import { AppError } from './errors.js';
+import { InMemoryUserRepository } from './repositories/user.repository.js';
+import { createUserSchema } from './schemas/user.js';
+import { UserService } from './services/user.service.js';
+
+const userRepo = new InMemoryUserRepository();
+const userService = new UserService(userRepo);
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): void {
+    res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(data));
+}
 
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
-        req.on('data', (chunk: Buffer) => {
-            chunks.push(chunk);
-        });
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
         req.on('end', () => {
             const raw = Buffer.concat(chunks).toString('utf-8').trim();
             if (!raw) {
@@ -17,24 +27,62 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
             try {
                 resolve(JSON.parse(raw));
             } catch {
-                reject(new HttpError(400, '请求体不是合法的 JSON'));
+                reject(new AppError(400, 'INVALID_JSON', '请求体不是合法的 JSON'));
             }
         });
-        req.on('error', (err) => {
-            reject(err);
-        });
-    })
+        req.on('error', (err) => reject(err));
+    });
 }
 
-const server = http.createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ status: 'ok', env: config.env }));
-        return;
+const server = http.createServer(async (req, res) => {
+    try {
+        const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+
+        if (req.method === 'GET' && url.pathname === '/health') {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ status: 'ok', env: config.env }));
+            return;
+        }
+
+        if (req.method === 'POST' && url.pathname === '/users') {
+            const rawBody = await readJsonBody(req);
+            const input = createUserSchema.parse(rawBody);
+            const user = await userService.registerUser(input);
+            sendJson(res, 201, { data: user });
+            return;
+        }
+
+        const userIdMatch = url.pathname.match(/^\/users\/([a-f0-9-]+)$/);
+        if (req.method === 'GET' && userIdMatch) {
+            const userId = userIdMatch[1];
+            const user = await userService.getUserById(userId);
+            sendJson(res, 200, { data: user });
+            return;
+        }
+
+        throw new AppError(404, 'NOT_FOUND', '资源不存在');
+    } catch (err) {
+        if (err instanceof ZodError) {
+            sendJson(res, 400, {
+                error: {
+                    code: 'VALIDATION_ERROR',
+                    message: '参数校验失败',
+                    details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+                },
+            });
+            return;
+        }
+        if (err instanceof AppError) {
+            sendJson(res, err.statusCode, { error: err.code, message: err.message });
+        }
+
+        console.error('Unhandled error:', err);
+        sendJson(res, 500, {
+            error: { code: 'INTERNAL_SERVER_ERROR', message: '服务器内部错误' },
+        });
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ error: '资源不存在' }));
 });
 let isShuttingDown = false;
 
