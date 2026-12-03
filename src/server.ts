@@ -14,6 +14,52 @@ function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): 
     res.end(JSON.stringify(data));
 }
 
+interface ErrorBody {
+    error: {
+        code: string;
+        message: string;
+        details?: unknown;
+    };
+}
+
+// 统一的错误响应格式：{ error: { code, message, details? } }
+function sendError(
+    res: http.ServerResponse,
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: unknown,
+): void {
+    const body: ErrorBody = { error: { code, message } };
+    if (details !== undefined) {
+        body.error.details = details;
+    }
+    sendJson(res, statusCode, body);
+}
+
+function handleError(res: http.ServerResponse, err: unknown): void {
+    // 响应已经开始发送，无法再改状态码，只能记录日志并断开连接
+    if (res.headersSent) {
+        console.error('Error after headers were sent:', err);
+        res.destroy();
+        return;
+    }
+
+    if (err instanceof ZodError) {
+        const details = err.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
+        sendError(res, 400, 'VALIDATION_ERROR', '参数校验失败', details);
+        return;
+    }
+
+    if (err instanceof AppError) {
+        sendError(res, err.statusCode, err.code, err.message);
+        return;
+    }
+
+    console.error('Unhandled error:', err);
+    sendError(res, 500, 'INTERNAL_SERVER_ERROR', '服务器内部错误');
+}
+
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
@@ -63,27 +109,14 @@ const server = http.createServer(async (req, res) => {
 
         throw new AppError(404, 'NOT_FOUND', '资源不存在');
     } catch (err) {
-        if (err instanceof ZodError) {
-            sendJson(res, 400, {
-                error: {
-                    code: 'VALIDATION_ERROR',
-                    message: '参数校验失败',
-                    details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-                },
-            });
-            return;
+        // 错误处理本身再出错时兜底，避免变成 unhandledRejection 导致整个进程退出
+        try {
+            handleError(res, err);
+        } catch (fatal) {
+            console.error('Failed to send error response:', fatal);
+            res.destroy();
         }
-        if (err instanceof AppError) {
-            sendJson(res, err.statusCode, { error: err.code, message: err.message });
-            return;
-        }
-
-        console.error('Unhandled error:', err);
-        sendJson(res, 500, {
-            error: { code: 'INTERNAL_SERVER_ERROR', message: '服务器内部错误' },
-        });
     }
-
 });
 let isShuttingDown = false;
 
