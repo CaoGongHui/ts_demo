@@ -1,5 +1,5 @@
 import { ConflictError, NotFoundError } from "../errors.js";
-import type { UserRecord, UserRepository } from "../repositories/user.repository.js";
+import type { UpdateUserData, UserRecord, UserRepository } from "../repositories/user.repository.js";
 import type { CreateUserInput } from '../schemas/user.js';
 
 export class UserService {
@@ -25,5 +25,13 @@ export class UserService {
             throw new NotFoundError(`用户 ${id} 不存在`);
         }
         return user;
+    }
+
+    async updateUser(id: string, patch: UpdateUserData): Promise<UserRecord> {
+        const updated = await this.userRepository.updateById(id, patch);
+        if (!updated) {
+            throw new NotFoundError(`用户 ${id} 不存在`);
+        }
+        return updated;
     }
 }

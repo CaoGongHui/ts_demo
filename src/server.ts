@@ -75,6 +75,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (err instanceof AppError) {
             sendJson(res, err.statusCode, { error: err.code, message: err.message });
+            return;
         }
 
         console.error('Unhandled error:', err);
