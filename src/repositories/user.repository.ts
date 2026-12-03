@@ -1,3 +1,5 @@
+import type { CreateInput, PatchInput } from '../types/common.js';
+
 export interface UserRecord {
     id: string;
     name: string;
@@ -6,16 +8,17 @@ export interface UserRecord {
     createdAt: string;
 }
 
-export interface CreateUserData {
-    name: string;
-    email: string;
-    role: 'member' | 'admin';
+export type CreateUserData = CreateInput<UserRecord, 'id' | 'createdAt'>;
+export type UpdateUserData = PatchInput<UserRecord, 'id' | 'email' | 'createdAt'>;
+
+export interface Repository<TEntity extends { id: string }, TCreate, TPatch> {
+    findById(id: string): Promise<TEntity | null>;
+    create(data: TCreate): Promise<TEntity>;
+    updateById(id: string, patch: TPatch): Promise<TEntity | null>;
 }
 
-export interface UserRepository {
-    findById(id: string): Promise<UserRecord | null>;
+export interface UserRepository extends Repository<UserRecord, CreateUserData, UpdateUserData> {
     findByEmail(email: string): Promise<UserRecord | null>;
-    create(data: CreateUserData): Promise<UserRecord>;
 }
 
 export class InMemoryUserRepository implements UserRepository {
@@ -42,5 +45,15 @@ export class InMemoryUserRepository implements UserRepository {
         };
         this.users.set(record.id, record);
         return record;
+    }
+
+    async updateById(id: string, patch: UpdateUserData): Promise<UserRecord | null> {
+        const user = this.users.get(id);
+        if (!user) {
+            return null;
+        }
+        const updatedUser = { ...user, ...patch };
+        this.users.set(id, updatedUser);
+        return updatedUser;
     }
 }
